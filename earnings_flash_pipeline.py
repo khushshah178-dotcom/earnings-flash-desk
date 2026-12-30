@@ -104,8 +104,10 @@ class PeriodMetrics:
     pbt: float
     tax: float
     pat: float
-    share_of_associates_jv: float = 0.0  # Consolidated Line 5: +/- share of profit/(loss) of associates & JVs
+    share_of_associates_jv: float = 0.0  # Consolidated: +/- share of profit/(loss) of associates & JVs
     nci: float = 0.0                     # Consolidated Non-Controlling Interest (profit = +, loss in brackets = -)
+    regulatory_deferral: float = 0.0     # Power Utilities (Ind AS 114): net movement in regulatory deferral balances
+    jv_placement: str = "above_pbt"      # "above_pbt" (Bajaj Auto/Grasim/ONGC/NTPC) or "below_tax" (Sun Pharma)
 
     @property
     def ebitda(self) -> float:
@@ -158,6 +160,8 @@ class BFSIPeriodMetrics:
     pat: float
     gnpa_pct: float = 0.0
     nnpa_pct: float = 0.0
+    share_of_associates_jv: float = 0.0  # NBFC Consolidated share of associates/JVs
+    exceptional_items: float = 0.0       # NBFC exceptional gain (+) / charge (-)
 
     @property
     def nii(self) -> float:
@@ -312,6 +316,8 @@ def scale_period(p: PeriodMetrics, factor: float) -> PeriodMetrics:
         pbt=sc(p.pbt), tax=sc(p.tax), pat=sc(p.pat),
         share_of_associates_jv=sc(p.share_of_associates_jv),
         nci=sc(p.nci),
+        regulatory_deferral=sc(p.regulatory_deferral),
+        jv_placement=p.jv_placement,
     )
 
 
@@ -325,6 +331,8 @@ def scale_bfsi_period(p: BFSIPeriodMetrics, factor: float) -> BFSIPeriodMetrics:
         ppop=sc(p.ppop), provisions=sc(p.provisions),
         pbt=sc(p.pbt), tax=sc(p.tax), pat=sc(p.pat),
         gnpa_pct=p.gnpa_pct, nnpa_pct=p.nnpa_pct,
+        share_of_associates_jv=sc(p.share_of_associates_jv),
+        exceptional_items=sc(p.exceptional_items),
     )
 
 
@@ -420,10 +428,12 @@ Inspect the attached image of the financial results table (and optional cover te
     "finance_cost": 0.0,
     "total_expenses": 0.0,
     "share_of_associates_jv": 0.0,
+    "jv_placement": "above_pbt",
     "pbt_before_exceptional": 0.0,
     "exceptional_items": 0.0,
     "pbt": 0.0,
     "tax": 0.0,
+    "regulatory_deferral": 0.0,
     "nci": 0.0,
     "pat": 0.0
   },
@@ -435,7 +445,10 @@ Rules:
 - Do NOT convert units. Report raw numbers exactly as printed and state raw_unit verbatim from the header.
 - Do NOT mentally add or subtract rows! Leave `expenses_ex_da_fin` as 0.0 (Python computes it from total_expenses - depreciation - finance_cost).
 - If "Revenue from operations" is split into sub-rows (e.g., Sale of products / Sale of services / Other operating revenue) with NO printed subtotal row, set `revenue` to 0.0 (Python computes it from total_income - other_income). Do NOT mentally sum those sub-rows!
-- For Consolidated filings with a "Share of profit/(loss) of associates and joint ventures" line between Total Expenses and PBT before exceptional items, extract its signed value into `share_of_associates_jv` (loss in brackets = negative). Otherwise set it to 0.0.
+- **EBITDA-first / Telecom P&L rule (e.g., Bharti Airtel):** If the printed `Expenses` subtotal EXCLUDES Depreciation/Amortisation and Finance Costs (because D&A and Finance Costs are printed BELOW `Profit before D&A, finance costs, tax`), set `total_expenses = operating_expenses_subtotal + depreciation + finance_cost`. Never leave D&A or Finance Costs outside `total_expenses`.
+- **Associates / JV placement rule:** Extract signed "Share of profit/(loss) of associates and joint ventures" into `share_of_associates_jv` (loss in brackets = negative). Set `jv_placement` to `"above_pbt"` if it sits between Total Expenses and PBT pre-exc (e.g., Bajaj Auto, Grasim, ONGC, NTPC), or `"below_tax"` if it sits BELOW Tax Expense (e.g., Sun Pharma). If there is NO exceptional items row (e.g., NTPC), map Profit BEFORE tax (including JV) to BOTH `pbt_before_exceptional` and `pbt` so JV is never mistaken for an exceptional gain.
+- **Split Exceptional Tax rule (e.g., Sun Pharma):** If tax is split into regular `Tax expense` plus `Tax expense/(credit) — Exceptional`, sum BOTH lines into `tax` (preserve negative tax credits).
+- **Power Utilities (Ind AS 114, e.g., NTPC, Power Grid):** If there is a "Net movement in regulatory deferral account balances (net of tax)" line between Tax and PAT, extract its signed value into `regulatory_deferral` (otherwise 0.0).
 - For `pat` on Consolidated filings, prefer "Profit attributable to owners of the parent/company" when printed (standard for EPS & consensus); otherwise use "Profit for the period".
 - If a Consolidated filing has a "Non-controlling interests" (minority interest) profit/(loss) line between Profit for the period and Profit attributable to owners, extract its signed value into `nci` (loss in brackets = negative, e.g. -169.71; profit = positive). Otherwise set `nci` to 0.0.
 - Focus 100% on copying each printed digit EXACTLY (watch closely for 6 vs 3, 8 vs 3, 5 vs 6, and negative brackets).
@@ -462,6 +475,8 @@ Inspect the attached image of the financial results table (and optional cover te
     "pbt": 0.0,
     "tax": 0.0,
     "pat": 0.0,
+    "share_of_associates_jv": 0.0,
+    "exceptional_items": 0.0,
     "gnpa_pct": 0.0,
     "nnpa_pct": 0.0
   },
@@ -472,9 +487,45 @@ Inspect the attached image of the financial results table (and optional cover te
 Rules:
 - Do NOT convert units. Report raw numbers exactly as printed and state raw_unit verbatim from the header.
 - Focus 100% on copying each printed digit EXACTLY (watch closely for 6 vs 3, 8 vs 3, 5 vs 6, and negative brackets).
+- **NBFC Ind AS rule (e.g., Bajaj Finance, Jio Financial, Shriram Finance):** NBFCs bundle Finance Costs AND Impairment on financial instruments inside Total Expenses and do NOT print a PPOP row. Put Finance Costs into `interest_expended`, Impairment on financial instruments into `provisions`, and ONLY non-interest/non-impairment expenses (Fees/Comm Exp + Employee + D&A + Other Exp) into `operating_expenses` (NEVER double-count Finance Costs or Impairment inside `operating_expenses`!). Leave `ppop` as 0.0 when no PPOP subtotal is printed (Python computes `ppop = nii + other_income - operating_expenses`). Put any "Fees/commission/fair value/other operating income" besides Interest Income into `other_income`. Extract signed `share_of_associates_jv` and `exceptional_items` (charge = negative, gain = positive) if printed.
 - For `gnpa_pct` and `nnpa_pct`, report as percentage numbers (e.g. 1.32 for 1.32%). Set 0.0 if not shown on this page.
 - Set missing/NIL/dash items to 0.0.
 """
+
+
+def infer_indian_fy_quarter(label_or_text: str) -> str:
+    """Deterministically infer Indian FY quarter (e.g. 'Q1 FY26') from a period-end date string."""
+    if not label_or_text:
+        return ""
+    s = label_or_text.lower()
+    month_map = {
+        "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+        "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+        "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+    }
+    m = None
+    # Match "June 30, 2025" or "30 September 2025" or "Sep 30, 2026"
+    pat1 = re.search(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2},?\s+(20\d{2})\b", s)
+    pat2 = re.search(r"\b\d{1,2}\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(20\d{2})\b", s)
+    pat3 = re.search(r"\b(30|31)[./-](0?[1-9]|1[0-2])[./-](20\d{2})\b", s)
+    if pat1:
+        month, year = month_map[pat1.group(1)], int(pat1.group(2))
+    elif pat2:
+        month, year = month_map[pat2.group(1)], int(pat2.group(2))
+    elif pat3:
+        month, year = int(pat3.group(2)), int(pat3.group(3))
+    else:
+        return ""
+    if 4 <= month <= 6:
+        q, fy = "Q1", year + 1
+    elif 7 <= month <= 9:
+        q, fy = "Q2", year + 1
+    elif 10 <= month <= 12:
+        q, fy = "Q3", year + 1
+    else:
+        q, fy = "Q4", year
+    return f"{q} FY{str(fy)[-2:]}"
 
 
 def _parse_normal_period(d: Dict[str, Any]) -> PeriodMetrics:
@@ -502,23 +553,34 @@ def _parse_normal_period(d: Dict[str, Any]) -> PeriodMetrics:
         pat=parse_indian_number(d.get("pat")),
         share_of_associates_jv=parse_indian_number(d.get("share_of_associates_jv")),
         nci=parse_indian_number(d.get("nci")),
+        regulatory_deferral=parse_indian_number(d.get("regulatory_deferral")),
+        jv_placement=str(d.get("jv_placement", "above_pbt")).strip().lower() or "above_pbt",
     )
 
 
 def _parse_bfsi_period(d: Dict[str, Any]) -> BFSIPeriodMetrics:
+    int_inc = parse_indian_number(d.get("interest_income"))
+    int_exp = parse_indian_number(d.get("interest_expended"))
+    oi = parse_indian_number(d.get("other_income"))
+    opex = parse_indian_number(d.get("operating_expenses"))
+    ppop = parse_indian_number(d.get("ppop"))
+    if ppop == 0.0 and (int_inc > 0 or oi > 0):
+        ppop = round((int_inc - int_exp) + oi - opex, 2)
     return BFSIPeriodMetrics(
         label=str(d.get("label", "")),
-        interest_income=parse_indian_number(d.get("interest_income")),
-        interest_expended=parse_indian_number(d.get("interest_expended")),
-        other_income=parse_indian_number(d.get("other_income")),
-        operating_expenses=parse_indian_number(d.get("operating_expenses")),
-        ppop=parse_indian_number(d.get("ppop")),
+        interest_income=int_inc,
+        interest_expended=int_exp,
+        other_income=oi,
+        operating_expenses=opex,
+        ppop=ppop,
         provisions=parse_indian_number(d.get("provisions")),
         pbt=parse_indian_number(d.get("pbt")),
         tax=parse_indian_number(d.get("tax")),
         pat=parse_indian_number(d.get("pat")),
         gnpa_pct=parse_indian_number(d.get("gnpa_pct")),
         nnpa_pct=parse_indian_number(d.get("nnpa_pct")),
+        share_of_associates_jv=parse_indian_number(d.get("share_of_associates_jv")),
+        exceptional_items=parse_indian_number(d.get("exceptional_items")),
     )
 
 
@@ -572,10 +634,13 @@ def extract_with_gemini_vision(
     det_ticker = (ticker or data.get("ticker") or "UNKNOWN").strip().upper()
     det_company = (company_name or data.get("company_name") or det_ticker).strip()
 
+    raw_q = str(data.get("quarter_label", "Unknown Quarter"))
+    det_q = infer_indian_fy_quarter(str(data.get("current", {}).get("label", ""))) or raw_q
+
     if sector_type == "BFSI":
         return BFSIExtractedFiling(
             ticker=det_ticker, company_name=det_company,
-            quarter_label=str(data.get("quarter_label", "Unknown Quarter")),
+            quarter_label=det_q,
             entity_type=str(data.get("entity_type", "Standalone")),
             raw_unit=str(data.get("raw_unit", "Crores")),
             source_page=pages[0] if pages else 1,
@@ -587,7 +652,7 @@ def extract_with_gemini_vision(
 
     return ExtractedFiling(
         ticker=det_ticker, company_name=det_company,
-        quarter_label=str(data.get("quarter_label", "Unknown Quarter")),
+        quarter_label=det_q,
         entity_type=str(data.get("entity_type", "Consolidated")),
         raw_unit=str(data.get("raw_unit", "Crores")),
         source_page=pages[0] if pages else 1,
@@ -625,11 +690,13 @@ def run_accounting_firewall(
             "PASS" if d_inc <= tolerance_cr else "FAIL",
             f"Rev+OI={p.revenue + p.other_income:.2f} vs Printed={p.total_income:.2f} (diff={d_inc:.2f} Cr)",
         ))
-        calc_pbt_pre = p.total_income - p.total_expenses + p.share_of_associates_jv
+        jv_above = p.share_of_associates_jv if p.jv_placement != "below_tax" else 0.0
+        jv_below = p.share_of_associates_jv if p.jv_placement == "below_tax" else 0.0
+        calc_pbt_pre = p.total_income - p.total_expenses + jv_above
         d_pbt_pre = abs(calc_pbt_pre - p.pbt_before_exceptional)
         detail_expr = (
             f"Inc-Exp+JV/Assoc={calc_pbt_pre:.2f} vs Printed={p.pbt_before_exceptional:.2f} (diff={d_pbt_pre:.2f} Cr)"
-            if abs(p.share_of_associates_jv) > 0.001
+            if abs(jv_above) > 0.001
             else f"Inc-Exp={calc_pbt_pre:.2f} vs Printed={p.pbt_before_exceptional:.2f} (diff={d_pbt_pre:.2f} Cr)"
         )
         checks.append(ValidationCheck(
@@ -637,13 +704,16 @@ def run_accounting_firewall(
             "PASS" if d_pbt_pre <= tolerance_cr else "FAIL",
             detail_expr,
         ))
-        calc_pat = p.pbt - p.tax - p.nci
+        calc_pat = p.pbt - p.tax + jv_below + p.regulatory_deferral - p.nci
         d_pat = abs(calc_pat - p.pat)
-        pat_detail = (
-            f"PBT-Tax-NCI={calc_pat:.2f} vs Printed={p.pat:.2f} (diff={d_pat:.2f} Cr)"
-            if abs(p.nci) > 0.001
-            else f"PBT-Tax={calc_pat:.2f} vs Printed={p.pat:.2f} (diff={d_pat:.2f} Cr)"
-        )
+        pat_parts = ["PBT", "-Tax"]
+        if abs(jv_below) > 0.001:
+            pat_parts.append("+JV/Assoc")
+        if abs(p.regulatory_deferral) > 0.001:
+            pat_parts.append("+RegDef")
+        if abs(p.nci) > 0.001:
+            pat_parts.append("-NCI")
+        pat_detail = f"{''.join(pat_parts)}={calc_pat:.2f} vs Printed={p.pat:.2f} (diff={d_pat:.2f} Cr)"
         checks.append(ValidationCheck(
             f"Vertical Math: PAT ({col_name})", d_pat <= tolerance_cr,
             "PASS" if d_pat <= tolerance_cr else "FAIL",
@@ -716,11 +786,17 @@ def run_bfsi_firewall(
             "PASS" if d_ppop <= tolerance_cr else "FAIL",
             f"NII+OI-OpEx={p.nii + p.other_income - p.operating_expenses:.2f} vs Printed={p.ppop:.2f} (diff={d_ppop:.2f} Cr)",
         ))
-        d_pbt = abs((p.ppop - p.provisions) - p.pbt)
+        calc_pbt = p.ppop - p.provisions + p.share_of_associates_jv + p.exceptional_items
+        d_pbt = abs(calc_pbt - p.pbt)
+        parts = ["PPOP", "-Prov"]
+        if abs(p.share_of_associates_jv) > 0.001:
+            parts.append("+JV/Assoc")
+        if abs(p.exceptional_items) > 0.001:
+            parts.append("+Exc")
         checks.append(ValidationCheck(
             f"Vertical Math: PBT ({col_name})", d_pbt <= tolerance_cr,
             "PASS" if d_pbt <= tolerance_cr else "FAIL",
-            f"PPOP-Prov={p.ppop - p.provisions:.2f} vs Printed={p.pbt:.2f} (diff={d_pbt:.2f} Cr)",
+            f"{''.join(parts)}={calc_pbt:.2f} vs Printed={p.pbt:.2f} (diff={d_pbt:.2f} Cr)",
         ))
         d_pat = abs((p.pbt - p.tax) - p.pat)
         checks.append(ValidationCheck(
@@ -797,6 +873,8 @@ def compute_deltas(filing: ExtractedFiling, estimates: Optional[Dict[str, Option
         amt("Tax Expense", c.tax, y.tax, q.tax, None, "normal"),
         p_row("Effective Tax Rate", c.effective_tax_rate_pct, y.effective_tax_rate_pct, q.effective_tax_rate_pct, None, "sub"),
     ]
+    if any(abs(x) > 0.001 for x in (c.regulatory_deferral, y.regulatory_deferral, q.regulatory_deferral)):
+        rows.append(amt("Reg. Deferral Bal.", c.regulatory_deferral, y.regulatory_deferral, q.regulatory_deferral, None, "normal"))
     if any(abs(x) > 0.001 for x in (c.nci, y.nci, q.nci)):
         rows.append(amt("Non-Controlling Int.", c.nci, y.nci, q.nci, None, "normal"))
     rows += [
@@ -841,6 +919,12 @@ def compute_bfsi_deltas(filing: BFSIExtractedFiling, estimates: Optional[Dict[st
         p_row("Cost-to-Income Ratio", c.cost_to_income_pct, y.cost_to_income_pct, q.cost_to_income_pct, "sub"),
         amt("PPOP", c.ppop, y.ppop, q.ppop, "ebitda", "bold"),
         amt("Provisions & Conting.", c.provisions, y.provisions, q.provisions, None, "normal"),
+    ]
+    if any(abs(x) > 0.001 for x in (c.share_of_associates_jv, y.share_of_associates_jv, q.share_of_associates_jv)):
+        rows.append(amt("Share of Associates / JV", c.share_of_associates_jv, y.share_of_associates_jv, q.share_of_associates_jv, None, "normal"))
+    if any(abs(x) > 0.001 for x in (c.exceptional_items, y.exceptional_items, q.exceptional_items)):
+        rows.append(amt("Exceptional Items (net)", c.exceptional_items, y.exceptional_items, q.exceptional_items, None, "normal"))
+    rows += [
         amt("PBT", c.pbt, y.pbt, q.pbt, None, "bold"),
         amt("Tax Expense", c.tax, y.tax, q.tax, None, "normal"),
         p_row("Effective Tax Rate", c.effective_tax_rate_pct, y.effective_tax_rate_pct, q.effective_tax_rate_pct, "sub"),
