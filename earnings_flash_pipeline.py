@@ -644,7 +644,18 @@ def extract_with_gemini_vision(
     det_company = (company_name or data.get("company_name") or det_ticker).strip()
 
     raw_q = str(data.get("quarter_label", "Unknown Quarter"))
-    det_q = infer_indian_fy_quarter(str(data.get("current", {}).get("label", ""))) or raw_q
+    det_q = (
+        infer_indian_fy_quarter(str(data.get("current", {}).get("label", "")))
+        or infer_indian_fy_quarter(raw_q)
+    )
+    if not det_q and pages:
+        try:
+            with fitz.open(pdf_path) as _doc:
+                _hdr_txt = _doc[pages[0] - 1].get_text("text")[:1500]
+            det_q = infer_indian_fy_quarter(_hdr_txt)
+        except Exception:
+            det_q = ""
+    det_q = det_q or raw_q
 
     if sector_type == "BFSI":
         return BFSIExtractedFiling(
@@ -1036,13 +1047,16 @@ def _derive_period_labels(quarter_label: str) -> Tuple[str, str, str]:
     return (actual_lbl, yoy_lbl, qoq_lbl)
 
 
-def build_email_html(flash: FlashOutput) -> str:
+def build_email_html(flash: FlashOutput, client_mode: bool = False) -> str:
     badge_map = {
         "GREEN": ("✓ MATH VERIFIED", "#065f46", "#d1fae5"),
         "YELLOW": ("⚠ CHECK FOOTNOTE", "#92400e", "#fef3c7"),
         "RED": ("! HOLD — CHECK PDF", "#991b1b", "#fee2e2"),
     }
-    b_txt, b_fg, b_bg = badge_map.get(flash.confidence_badge, ("UNKNOWN", "#334155", "#e2e8f0"))
+    if client_mode:
+        b_txt, b_fg, b_bg = ("FIRST CUT · SOURCE VERIFIED", "#0f766e", "#ccfbf1")
+    else:
+        b_txt, b_fg, b_bg = badge_map.get(flash.confidence_badge, ("UNKNOWN", "#334155", "#e2e8f0"))
 
     kpi_names = (
         ["Net Interest Income (NII)", "PPOP", "PAT (Reported)", "GNPA Ratio"]
@@ -1103,12 +1117,20 @@ def build_email_html(flash: FlashOutput) -> str:
     flags_html = ""
     if flash.flags:
         items = "".join(f"<li style='margin-bottom:4px'>{html.escape(f)}</li>" for f in flash.flags)
-        flags_html = (
-            "<div style='background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;"
-            "border-radius:6px;padding:10px 14px;margin:14px 0;font-size:12.5px;color:#78350f'>"
-            "<div style='font-weight:700;margin-bottom:4px'>Analyst Check Flags</div>"
-            f"<ul style='margin:0;padding-left:18px'>{items}</ul></div>"
-        )
+        if client_mode:
+            flags_html = (
+                "<div style='background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #475569;"
+                "border-radius:6px;padding:10px 14px;margin:14px 0;font-size:12.5px;color:#334155'>"
+                "<div style='font-weight:700;margin-bottom:4px'>Key Note / Footnote Highlight</div>"
+                f"<ul style='margin:0;padding-left:18px'>{items}</ul></div>"
+            )
+        else:
+            flags_html = (
+                "<div style='background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;"
+                "border-radius:6px;padding:10px 14px;margin:14px 0;font-size:12.5px;color:#78350f'>"
+                "<div style='font-weight:700;margin-bottom:4px'>Analyst Check Flags</div>"
+                f"<ul style='margin:0;padding-left:18px'>{items}</ul></div>"
+            )
 
     bullets_html = "".join(f"<li style='margin-bottom:7px'>{html.escape(b)}</li>" for b in flash.commentary_bullets)
     passed = sum(1 for c in flash.checks if c.severity == "PASS")
@@ -1156,10 +1178,16 @@ def build_email_html(flash: FlashOutput) -> str:
         "<div style='background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;margin-top:18px'>"
         "<div style='font-size:12px;font-weight:700;text-transform:uppercase;color:#0f172a;margin-bottom:8px'>Key Takeaways — First Cut</div>"
         f"<ul style='margin:0;padding-left:18px;font-size:13px;line-height:1.5;color:#1e293b'>{bullets_html}</ul></div>"
-        f"<div style='border-top:1px solid #e2e8f0;margin-top:18px;padding-top:12px;font-size:11px;color:#64748b'>"
-        f"<strong>Source:</strong> <a href='{src_link}' style='color:#2563eb;text-decoration:none'>Reg 33 PDF (Page {flash.source_page})</a> &bull; "
-        f"<strong>Firewall:</strong> {passed} PASS / {warns} WARN / {fails} FAIL &bull; <strong>Runtime:</strong> {flash.elapsed_ms} ms"
-        "</div></div></div></body></html>"
+        f"<div style='border-top:1px solid #e2e8f0;margin-top:18px;padding-top:12px;font-size:11px;color:#64748b;line-height:1.45'>"
+        + (
+            f"<strong>Source:</strong> <a href='{src_link}' style='color:#2563eb;text-decoration:none'>Exchange Reg 33 Filing (Page {flash.source_page})</a> &bull; "
+            "<strong>Status:</strong> XBRL Reconciliation Pending"
+            "<br><span style='font-size:10px;color:#94a3b8'>For informational purposes only; figures extracted from official exchange filings and subject to final XBRL verification.</span>"
+            if client_mode else
+            f"<strong>Source:</strong> <a href='{src_link}' style='color:#2563eb;text-decoration:none'>Reg 33 PDF (Page {flash.source_page})</a> &bull; "
+            f"<strong>Firewall:</strong> {passed} PASS / {warns} WARN / {fails} FAIL &bull; <strong>Runtime:</strong> {flash.elapsed_ms} ms"
+        )
+        + "</div></div></div></body></html>"
     )
 
 

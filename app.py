@@ -302,6 +302,7 @@ if mode == "Upload Real PDF":
     with st.expander("📡 Live NSE Results-Day Radar (Idle by default · Auto-Watch on Results Day)", expanded=True):
         rc1, rc2, rc3 = st.columns([2, 2, 1.5])
         auto_watch = rc1.toggle("Results-Day Auto-Watch (every 30s)", value=False)
+        rc1.caption("Keep this browser tab open and awake for Auto-Watch to keep checking NSE.")
         auto_extract = rc2.toggle("Auto-download & extract PDFs", value=True)
         manual_check = rc3.button("🔄 Check NSE Now", width="stretch")
 
@@ -480,7 +481,8 @@ if "filing_cr" in st.session_state:
         checks=checks, deltas=deltas, commentary_bullets=st.session_state["cached_bullets"],
         flags=flags, source_url=cr.source_url, source_page=cr.source_page,
     )
-    email_html = efp.build_email_html(flash)
+    email_html = efp.build_email_html(flash, client_mode=False)
+    client_email_html = efp.build_email_html(flash, client_mode=True)
     if nse_watcher is not None and not demo_m:
         try:
             nse_watcher.save_flash_outputs(flash, Path("flashes"), pdf_url=cr.source_url)
@@ -625,27 +627,37 @@ if "filing_cr" in st.session_state:
                     st.rerun()
 
     st.markdown("#### Client Email Preview (First Cut Flash)")
-    subj_badge = {"GREEN": "✓ MATH VERIFIED", "YELLOW": "⚠ CHECK FOOTNOTE", "RED": "! HOLD — CHECK PDF"}.get(badge, badge)
-    st.caption("Copyable Email Subject Line:")
-    st.code(f"[FIRST CUT] {cr.ticker} {cr.quarter_label} ({cr.entity_type}) — {subj_badge}", language=None)
-    st.iframe(email_html, height=760)
+    preview_mode = st.radio(
+        "Preview Mode",
+        ["Client View (Clean — For Dispatch)", "Internal View (With Flags)"],
+        horizontal=True,
+        key="preview_mode_toggle",
+    )
+    shown_html = client_email_html if preview_mode.startswith("Client") else email_html
+    st.caption("Copyable Client Email Subject Line:")
+    st.code(f"[FIRST CUT] {cr.ticker} {cr.quarter_label} ({cr.entity_type}) Results", language=None)
+    st.iframe(shown_html, height=760)
 
     d1, d2 = st.columns([1, 2])
     with d1:
         st.download_button(
-            "⬇ Download HTML Flash", data=email_html.encode("utf-8"),
+            "⬇ Download Client HTML Flash", data=client_email_html.encode("utf-8"),
             file_name=f"{flash.ticker}_{flash.quarter_label.replace(' ', '_')}_FirstCut.html",
             mime="text/html", width="stretch",
         )
     with d2:
-        with st.expander("✉ Send Directly via Gmail (App Password)"):
+        with st.expander("✉ Send Clean Client Flash via Gmail (App Password)"):
             sender = st.text_input("Your Gmail address", placeholder="you@gmail.com")
             app_pw = st.text_input("16-letter Gmail App Password", type="password")
             recipients = st.text_input("Recipients (comma-separated, BCC)")
             subject = st.text_input("Subject", value=f"First Cut: {flash.company_name} ({flash.ticker}) — {flash.quarter_label} Results")
-            if st.button("Send Email Now", type="primary"):
+            allow_send = True
+            if badge == "RED":
+                st.error("Accounting Firewall is RED (! HOLD). Verify the PDF carefully before sending externally.")
+                allow_send = st.checkbox("I verified the PDF manually — override HOLD and allow send", value=False)
+            if st.button("Send Email Now", type="primary", disabled=not allow_send):
                 try:
-                    send_gmail_html(sender, app_pw, recipients, subject, email_html)
-                    st.success("Email sent via BCC!")
+                    send_gmail_html(sender, app_pw, recipients, subject, client_email_html)
+                    st.success("Clean client email sent via BCC!")
                 except Exception as exc:
                     st.error(f"Email failed: {exc}")
