@@ -1,0 +1,53 @@
+ticker,company_name,sector_type,prefer_consolidated
+WAAREEENER,Waaree Energies Ltd,NORMAL,true
+ADANIENT,Adani Enterprises Ltd,NORMAL,true
+ADANIPORTS,Adani Ports and SEZ Ltd,NORMAL,true
+APOLLOHOSP,Apollo Hospitals Enterprise Ltd,NORMAL,true
+ASIANPAINT,Asian Paints Ltd,NORMAL,true
+AXISBANK,Axis Bank Ltd,BFSI,false
+BAJAJ-AUTO,Bajaj Auto Ltd,NORMAL,true
+BAJAJFINSV,Bajaj Finserv Ltd,BFSI,true
+BAJFINANCE,Bajaj Finance Ltd,BFSI,true
+BEL,Bharat Electronics Ltd,NORMAL,true
+BHARTIARTL,Bharti Airtel Ltd,NORMAL,true
+BPCL,Bharat Petroleum Corporation Ltd,NORMAL,true
+BRITANNIA,Britannia Industries Ltd,NORMAL,true
+CIPLA,Cipla Ltd,NORMAL,true
+COALINDIA,Coal India Ltd,NORMAL,true
+DRREDDY,Dr. Reddy's Laboratories Ltd,NORMAL,true
+EICHERMOT,Eicher Motors Ltd,NORMAL,true
+GRASIM,Grasim Industries Ltd,NORMAL,true
+HCLTECH,HCL Technologies Ltd,NORMAL,true
+HDFCBANK,HDFC Bank Ltd,BFSI,false
+HDFCLIFE,HDFC Life Insurance Company Ltd,BFSI,true
+HEROMOTOCO,Hero MotoCorp Ltd,NORMAL,true
+HINDALCO,Hindalco Industries Ltd,NORMAL,true
+HINDUNILVR,Hindustan Unilever Ltd,NORMAL,true
+ICICIBANK,ICICI Bank Ltd,BFSI,false
+INDUSINDBK,IndusInd Bank Ltd,BFSI,false
+INFY,Infosys Ltd,NORMAL,true
+ITC,ITC Ltd,NORMAL,true
+JIOFIN,Jio Financial Services Ltd,BFSI,true
+JSWSTEEL,JSW Steel Ltd,NORMAL,true
+KOTAKBANK,Kotak Mahindra Bank Ltd,BFSI,false
+LT,Larsen & Toubro Ltd,NORMAL,true
+M&M,Mahindra & Mahindra Ltd,NORMAL,true
+MARUTI,Maruti Suzuki India Ltd,NORMAL,true
+NESTLEIND,Nestle India Ltd,NORMAL,true
+NTPC,NTPC Ltd,NORMAL,true
+ONGC,Oil and Natural Gas Corporation Ltd,NORMAL,true
+POWERGRID,Power Grid Corporation of India Ltd,NORMAL,true
+RELIANCE,Reliance Industries Ltd,NORMAL,true
+SBILIFE,SBI Life Insurance Company Ltd,BFSI,true
+SBIN,State Bank of India,BFSI,false
+SHRIRAMFIN,Shriram Finance Ltd,BFSI,true
+SUNPHARMA,Sun Pharmaceutical Industries Ltd,NORMAL,true
+TATACONSUM,Tata Consumer Products Ltd,NORMAL,true
+TATAMOTORS,Tata Motors Ltd,NORMAL,true
+TATASTEEL,Tata Steel Ltd,NORMAL,true
+TCS,Tata Consultancy Services Ltd,NORMAL,true
+TECHM,Tech Mahindra Ltd,NORMAL,true
+TITAN,Titan Company Ltd,NORMAL,true
+TRENT,Trent Ltd,NORMAL,true
+ULTRACEMCO,UltraTech Cement Ltd,NORMAL,true
+WIPRO,Wipro Ltd,NORMAL,true
