@@ -469,7 +469,9 @@ Inspect the attached image of the financial results table (and optional cover te
     "interest_income": 0.0,
     "interest_expended": 0.0,
     "other_income": 0.0,
+    "total_income": 0.0,
     "operating_expenses": 0.0,
+    "total_expenses": 0.0,
     "ppop": 0.0,
     "provisions": 0.0,
     "pbt": 0.0,
@@ -487,7 +489,7 @@ Inspect the attached image of the financial results table (and optional cover te
 Rules:
 - Do NOT convert units. Report raw numbers exactly as printed and state raw_unit verbatim from the header.
 - Focus 100% on copying each printed digit EXACTLY (watch closely for 6 vs 3, 8 vs 3, 5 vs 6, and negative brackets).
-- **NBFC Ind AS rule (e.g., Bajaj Finance, Jio Financial, Shriram Finance):** NBFCs bundle Finance Costs AND Impairment on financial instruments inside Total Expenses and do NOT print a PPOP row. Put Finance Costs into `interest_expended`, Impairment on financial instruments into `provisions`, and ONLY non-interest/non-impairment expenses (Fees/Comm Exp + Employee + D&A + Other Exp) into `operating_expenses` (NEVER double-count Finance Costs or Impairment inside `operating_expenses`!). Leave `ppop` as 0.0 when no PPOP subtotal is printed (Python computes `ppop = nii + other_income - operating_expenses`). Put any "Fees/commission/fair value/other operating income" besides Interest Income into `other_income`. Extract signed `share_of_associates_jv` and `exceptional_items` (charge = negative, gain = positive) if printed.
+- **NBFC Ind AS rule (e.g., Bajaj Finance, Jio Financial, Shriram Finance):** NBFCs bundle Finance Costs AND Impairment on financial instruments inside Total Expenses and do NOT print a PPOP row. Put Finance Costs into `interest_expended`, Impairment on financial instruments into `provisions`, and copy the printed `Total income` into `total_income` and printed `Total expenses` into `total_expenses` — leave `other_income`, `operating_expenses`, and `ppop` as 0.0! Python will compute `other_income = total_income - interest_income`, `operating_expenses = total_expenses - interest_expended - provisions`, and `ppop = nii + other_income - operating_expenses` with zero AI mental math! For RBI Banks (which have NO Total expenses row), leave `total_income`/`total_expenses` as 0.0 and copy `other_income`, `operating_expenses`, and `ppop` directly as printed. Extract signed `share_of_associates_jv` and `exceptional_items` (charge = negative, gain = positive) if printed.
 - For `gnpa_pct` and `nnpa_pct`, report as percentage numbers (e.g. 1.32 for 1.32%). Set 0.0 if not shown on this page.
 - Set missing/NIL/dash items to 0.0.
 """
@@ -562,7 +564,14 @@ def _parse_bfsi_period(d: Dict[str, Any]) -> BFSIPeriodMetrics:
     int_inc = parse_indian_number(d.get("interest_income"))
     int_exp = parse_indian_number(d.get("interest_expended"))
     oi = parse_indian_number(d.get("other_income"))
+    tot_inc = parse_indian_number(d.get("total_income"))
+    if oi == 0.0 and tot_inc > 0.0:
+        oi = round(tot_inc - int_inc, 2)
     opex = parse_indian_number(d.get("operating_expenses"))
+    tot_exp = parse_indian_number(d.get("total_expenses"))
+    prov = parse_indian_number(d.get("provisions"))
+    if tot_exp > 0.0 and opex == 0.0:
+        opex = round(tot_exp - int_exp - prov, 2)
     ppop = parse_indian_number(d.get("ppop"))
     if ppop == 0.0 and (int_inc > 0 or oi > 0):
         ppop = round((int_inc - int_exp) + oi - opex, 2)
