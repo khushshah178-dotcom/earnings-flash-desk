@@ -197,10 +197,19 @@ def run_extraction_from_bytes(
             pass
 
 
+def _norm_co_name(name: str) -> str:
+    """Normalize company names so BSE SLONGNAME matches coverage.csv cleanly."""
+    import re
+    s = re.sub(r"[^a-z0-9 ]+", " ", (name or "").lower())
+    drop = {"limited", "ltd", "inc", "corp", "corporation", "the", "of", "and"}
+    tokens = [tok for tok in s.split() if tok not in drop]
+    return " ".join(tokens)
+
+
 def check_live_nse_once(auto_extract: bool, api_key: str, model_name: str) -> str:
-    """Checks NSE live corporate announcements once; optionally auto-downloads & extracts."""
+    """Checks BOTH NSE and BSE live corporate announcements once; de-duplicates same-day filings."""
     if nse_watcher is None:
-        return "Keep `watcher.py` in the same folder as `app.py` to enable Live NSE Radar."
+        return "Keep `watcher.py` in the same folder as `app.py` to enable Live NSE + BSE Radar."
     sess = st.session_state.get("nse_sess")
     if sess is None:
         sess = nse_watcher.create_nse_session()
@@ -208,39 +217,78 @@ def check_live_nse_once(auto_extract: bool, api_key: str, model_name: str) -> st
     seen = st.session_state.setdefault("radar_seen", set())
     alerts = st.session_state.setdefault("radar_alerts", [])
 
-    items = nse_watcher.fetch_nse_announcements(sess)
+    # Build lookup maps for BSE (optional bse_code + normalized company name)
+    name_map = {_norm_co_name(str(m.get("company_name", ""))): tk for tk, m in coverage.items() if m.get("company_name")}
+    bse_code_map = {str(m.get("bse_code", "")).strip(): tk for tk, m in coverage.items() if str(m.get("bse_code", "")).strip()}
+
+    items = []
+    nse_cnt, bse_cnt = 0, 0
+    errors = []
+    try:
+        nse_items = nse_watcher.fetch_nse_announcements(sess)
+        nse_cnt = len(nse_items)
+        items.extend(nse_items)
+    except Exception as exc:
+        errors.append(f"NSE: {exc}")
+    try:
+        bse_items = nse_watcher.fetch_bse_announcements()
+        bse_cnt = len(bse_items)
+        items.extend(bse_items)
+    except Exception as exc:
+        errors.append(f"BSE: {exc}")
+
+    today_key = datetime.now().strftime("%Y-%m-%d")
     matched_new = []
     for item in items:
-        t = item["ticker"]
-        if t not in coverage:
+        src = item.get("source", "NSE")
+        raw_t = str(item.get("ticker", "")).strip().upper()
+        if src == "BSE":
+            t = bse_code_map.get(raw_t) or name_map.get(_norm_co_name(item.get("company_name", "")))
+            if not t:
+                continue
+            item = dict(item, ticker=t)
+        else:
+            t = raw_t
+            if t not in coverage:
+                continue
+        if not nse_watcher.is_results_filing(item.get("subject", ""), item.get("desc", "")):
             continue
-        if not nse_watcher.is_results_filing(item["subject"], item["desc"]):
-            continue
-        fid = nse_watcher.make_filing_id(item["source"], t, item["pdf_url"], item["announced_at"])
-        if fid in seen:
+        # De-duplicate across NSE + BSE on the same day so whichever arrives first wins
+        day_key = f"DAY:{t}:{today_key}"
+        fid = nse_watcher.make_filing_id(src, t, item.get("pdf_url", ""), item.get("announced_at", ""))
+        if fid in seen or day_key in seen:
             continue
         seen.add(fid)
+        seen.add(day_key)
         alerts.insert(0, item)
         matched_new.append(item)
 
     ts = nse_watcher.now_ist_str()
-    msg = f"Last checked: {ts} · {len(items)} NSE announcements scanned · {len(matched_new)} new watched result(s)."
+    err_note = f" · ({'; '.join(errors)})" if errors else ""
+    msg = (
+        f"Last checked: {ts} · {nse_cnt} NSE + {bse_cnt} BSE announcements scanned"
+        f" · {len(matched_new)} new watched result(s).{err_note}"
+    )
     st.session_state["radar_status"] = msg
 
     if matched_new and auto_extract and api_key.strip():
         latest = matched_new[0]
         t = latest["ticker"]
+        src = latest.get("source", "NSE")
         meta = coverage.get(t, {})
         sec = str(meta.get("sector_type", "NORMAL")).upper()
         c_name = str(meta.get("company_name", "") or latest.get("company_name", ""))
-        r = sess.get(latest["pdf_url"], headers={"User-Agent": nse_watcher.BROWSER_HEADERS["User-Agent"]}, timeout=30)
+        hdrs = {"User-Agent": nse_watcher.BROWSER_HEADERS["User-Agent"]}
+        if src == "BSE":
+            hdrs["Referer"] = "https://www.bseindia.com/"
+        r = sess.get(latest["pdf_url"], headers=hdrs, timeout=30)
         r.raise_for_status()
         state_payload = run_extraction_from_bytes(
             r.content, api_key=api_key, model_name=model_name,
             sector_type=sec, ticker_override=t, company_override=c_name, source_url=latest["pdf_url"],
         )
         st.session_state.update(state_payload)
-        st.session_state["radar_status"] = f"AUTO-EXTRACTED {t} ({sec}) at {ts}!"
+        st.session_state["radar_status"] = f"AUTO-EXTRACTED {t} ({sec}) via {src} at {ts}!"
         st.rerun()
     return msg
 
@@ -299,12 +347,12 @@ with st.sidebar:
 st.header("Institutional Earnings Flash — Review & Dispatch")
 
 if mode == "Upload Real PDF":
-    with st.expander("📡 Live NSE Results-Day Radar (Idle by default · Auto-Watch on Results Day)", expanded=True):
+    with st.expander("📡 Live NSE + BSE Results-Day Radar (Idle by default · Auto-Watch on Results Day)", expanded=True):
         rc1, rc2, rc3 = st.columns([2, 2, 1.5])
         auto_watch = rc1.toggle("Results-Day Auto-Watch (every 30s)", value=False)
-        rc1.caption("Keep this browser tab open and awake for Auto-Watch to keep checking NSE.")
+        rc1.caption("Keep this browser tab open and awake for Auto-Watch to keep checking NSE & BSE.")
         auto_extract = rc2.toggle("Auto-download & extract PDFs", value=True)
-        manual_check = rc3.button("🔄 Check NSE Now", width="stretch")
+        manual_check = rc3.button("🔄 Check NSE + BSE", width="stretch")
 
         def _render_radar_body(do_poll: bool) -> None:
             if do_poll:
@@ -312,9 +360,9 @@ if mode == "Upload Real PDF":
                     check_live_nse_once(auto_extract=auto_extract, api_key=api_key, model_name=model_name)
                 except Exception as exc:
                     st.session_state["radar_status"] = f"NSE check error: {exc}"
-            st.caption(st.session_state.get("radar_status", "Idle — click 'Check NSE Now' or toggle Auto-Watch ON during results day."))
+            st.caption(st.session_state.get("radar_status", "Idle — click 'Check NSE + BSE' or toggle Auto-Watch ON during results day."))
             for al in st.session_state.get("radar_alerts", [])[:3]:
-                st.info(f"**{al['ticker']}** — {al['desc'][:110]}  \n[Open NSE PDF]({al['pdf_url']})")
+                st.info(f"**{al['ticker']}** — {al['desc'][:110]}  \n[Open {al.get('source', 'NSE')} PDF]({al['pdf_url']})")
 
         if auto_watch:
             @st.fragment(run_every=30)
